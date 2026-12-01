@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+
+# Environment and secret files
+.env
+.env.*
+!.env.example
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Test and coverage reports
+coverage/
+playwright-report/
+.playwright-cli/
+test-results/
+
+# Build files
+frontend/dist/
+backend/dist/
+dist/
+build/
+
+# Generated output and temporary files
+output/
+tmp/
+.temp/
+.cache/
+
+# Runtime files
+.lbs-runtime.pid
+.lbs-runtime.log
+.lbs-runtime-error.log
+
+# All log files
+*.log
+
+# Local database backups
+*.sql.gz
+*.dump
