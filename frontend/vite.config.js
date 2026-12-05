@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: '127.0.0.1',
       port: frontendPort,
+      strictPort: true,
       proxy: {
         '/api': `http://127.0.0.1:${apiPort}`,
         '/socket.io': {
