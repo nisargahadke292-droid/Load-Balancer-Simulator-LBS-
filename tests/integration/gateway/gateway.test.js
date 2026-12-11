@@ -5,6 +5,7 @@ import { startLocalGateway } from '../../../simulator/gateway/local-gateway/star
 import { createWorkerManager } from '../../../simulator/workers/worker-manager/worker-manager.js';
 import { runHttpExperiment } from '../../../simulator/engine/http-experiment-runner/http-experiment-runner.js';
 import { createWorkloadManifest } from '../../../simulator/traffic/workload-manifest/workload-manifest.js';
+import { createApplicationWorkerManager } from '../../../simulator/workers/worker-manager/application-worker-manager.js';
 
 async function freePort() {
   return new Promise((resolve, reject) => {
@@ -38,6 +39,125 @@ afterAll(async () => {
 });
 
 describe('localhost HTTP gateway', () => {
+
+  it('starts and stops three independent application workers', async () => {
+    const ports = await Promise.all([
+      freePort(),
+      freePort(),
+      freePort(),
+    ]);
+
+    const servers = ports.map((port, index) => ({
+      id: `app-server-${index + 1}`,
+      name: `Application Server ${index + 1}`,
+      host: '127.0.0.1',
+      port,
+      capacity: 2,
+      weight: 1,
+    }));
+
+    const manager = createApplicationWorkerManager(servers);
+
+    try {
+      const started = await manager.startAll();
+
+      expect(started).toHaveLength(3);
+      expect(started.every(
+        (server) => server.processStatus === 'running'
+      )).toBe(true);
+
+      for (const server of servers) {
+        const response = await fetch(
+          `http://127.0.0.1:${server.port}/api/demo`
+        );
+
+        const body = await response.json();
+
+        expect(response.status).toBe(200);
+        expect(body.workerId).toBe(server.id);
+      }
+    } finally {
+      await manager.stopAll();
+    }
+
+    expect(manager.status().every(
+      (server) => server.processStatus === 'stopped'
+    )).toBe(true);
+  });
+
+  it('forwards an actual application HTTP request to a backend', async () => {
+    const appPort = await freePort();
+
+    const appBackend = createServer((request, response) => {
+      if (request.url === '/health') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'healthy' }));
+        return;
+      }
+
+      const chunks = [];
+
+      request.on('data', (chunk) => chunks.push(chunk));
+
+      request.on('end', () => {
+        const rawBody = Buffer.concat(chunks).toString();
+
+        response.writeHead(201, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({
+          method: request.method,
+          url: request.url,
+          body: rawBody ? JSON.parse(rawBody) : null,
+        }));
+      });
+    });
+
+    let appGateway;
+
+    try {
+      await new Promise((resolve, reject) => {
+        appBackend.once('error', reject);
+        appBackend.listen(appPort, '127.0.0.1', resolve);
+      });
+
+      const appServers = [{
+        id: 'app-server-1',
+        name: 'Application Server',
+        host: '127.0.0.1',
+        port: appPort,
+        capacity: 2,
+        weight: 1,
+      }];
+
+      const checker = createHealthChecker(appServers);
+      appGateway = await startLocalGateway({
+        port: 0,
+        serverConfigs: appServers,
+        healthChecker: checker,
+      });
+
+      const response = await fetch(
+        `http://127.0.0.1:${appGateway.port}/app/api/demo?source=lbs`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ student: 'Test User' }),
+        },
+      );
+
+      const body = await response.json();
+
+      expect(response.status).toBe(201);
+      expect(response.headers.get('x-lbs-selected-server')).toBe('app-server-1');
+      expect(body).toEqual({
+        method: 'POST',
+        url: '/api/demo?source=lbs',
+        body: { student: 'Test User' },
+      });
+    } finally {
+      await appGateway?.close();
+      await new Promise((resolve) => appBackend.close(resolve));
+    }
+  });
   it('reports an actionable error when a worker port is occupied', async () => {
     const occupied = createServer((request, response) => response.end(JSON.stringify({ status: 'healthy', workerId: 'someone-else' })));
     await new Promise((resolve) => occupied.listen(0, '127.0.0.1', resolve));

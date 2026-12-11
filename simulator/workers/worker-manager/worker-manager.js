@@ -2,7 +2,10 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const workerFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../http-worker/http-worker.js');
+const defaultWorkerFile = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../http-worker/http-worker.js'
+);
 
 async function waitUntilReady(server, child, timeoutMs = 8_000) {
   const started = Date.now();
@@ -22,13 +25,16 @@ async function waitUntilReady(server, child, timeoutMs = 8_000) {
   throw new Error(`Worker ${server.id} did not start on ${server.port}: ${lastError?.message ?? 'timeout'}`);
 }
 
-export function createWorkerManager(serverConfigs) {
+export function createWorkerManager(
+  serverConfigs,
+  { workerEntryFile = defaultWorkerFile } = {}
+)  {
   if (!Array.isArray(serverConfigs) || !serverConfigs.length || serverConfigs.some((server) => server.host !== '127.0.0.1')) throw new Error('Worker manager accepts only 127.0.0.1 worker definitions.');
   const children = new Map();
 
   async function startOne(server) {
     if (children.has(server.id)) return children.get(server.id);
-    const child = spawn(process.execPath, [workerFile], {
+    const child = spawn(process.execPath, [workerEntryFile], {
       env: {
         ...process.env,
         HOST: server.host ?? '127.0.0.1',

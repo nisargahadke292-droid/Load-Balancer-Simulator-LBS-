@@ -1,7 +1,7 @@
 import express from 'express';
 import { createAlgorithm } from '../../../algo/registry/algorithm-registry.js';
 import { createSeededRandom } from '../../traffic/seeded-random/seeded-random.js';
-import { forwardRequest } from '../request-forwarder/request-forwarder.js';
+import { forwardRequest,forwardHttpRequest } from '../request-forwarder/request-forwarder.js';
 
 export function createLocalGateway({ healthChecker }) {
   const algorithms = new Map();
@@ -89,6 +89,106 @@ export function createLocalGateway({ healthChecker }) {
     }
     return response.status(503).json({ error: { code: lastError?.code ?? 'ALL_ATTEMPTS_FAILED', message: lastError?.message ?? 'No worker completed the request.' }, attempts: attempted.size, attemptHistory });
   });
+  app.use('/app', async (request, response) => {
+    const algorithmKey = request.get('x-lbs-algorithm') ?? 'round-robin';
+    const seed = request.get('x-lbs-seed') ?? 'http-app';
+    const sessionId = (request.get('x-lbs-session-id') ?? 'default').slice(0, 120);
+    const clientKey = request.get('x-lbs-client-key') ?? 'local-client';
 
+    const algorithm = algorithmFor(algorithmKey, seed, sessionId);
+    const liveMetrics = metricsFor(sessionId);
+    const attempted = new Set();
+    const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(request.method);
+    const maxAttempts = safeMethod ? 2 : 1;
+
+    const targetPath = request.originalUrl.slice('/app'.length);
+    const path = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+
+    let lastError;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const candidates = servers(sessionId).map((server) =>
+        attempted.has(server.id) ? { ...server, health: 'unhealthy' } : server
+      );
+
+      const decision = algorithm.selectServer({
+        request: { clientKey },
+        servers: candidates,
+        metrics: Object.fromEntries(
+          candidates.map((server) => [server.id, server])
+        ),
+      });
+
+      if (!decision.ok) {
+        return response.status(503).json({ error: decision.error });
+      }
+
+      const server = candidates.find(
+        (candidate) => candidate.id === decision.serverId
+      );
+
+      if (!server) {
+        return response.status(503).json({
+          error: { code: 'NO_HEALTHY_SERVER', message: 'No backend server is available.' },
+        });
+      }
+
+      attempted.add(server.id);
+
+      const metric = liveMetrics.get(server.id) ?? {
+        active: 0,
+        completed: 0,
+        failed: 0,
+        totalResponseMs: 0,
+        averageResponseMs: 0,
+      };
+
+      metric.active += 1;
+      liveMetrics.set(server.id, metric);
+
+      const started = Date.now();
+
+      try {
+        const result = await forwardHttpRequest(server, {
+          method: request.method,
+          path,
+          headers: request.headers,
+          body: request.body,
+        });
+
+        const elapsed = Date.now() - started;
+
+        metric.active = Math.max(0, metric.active - 1);
+        metric.completed += 1;
+        metric.totalResponseMs += elapsed;
+        metric.averageResponseMs = metric.totalResponseMs / metric.completed;
+
+        healthChecker.recordSuccess(server.id);
+        algorithm.onRequestComplete?.({
+          serverId: server.id,
+          responseTimeMs: elapsed,
+        });
+
+        response.set(result.headers);
+        response.set('x-lbs-selected-server', server.id);
+        response.set('x-lbs-attempt', String(attempt));
+        response.set('x-lbs-elapsed-ms', String(result.elapsedMs));
+
+        return response.status(result.status).send(result.body);
+      } catch (error) {
+        metric.active = Math.max(0, metric.active - 1);
+        metric.failed += 1;
+        healthChecker.recordFailure(server.id);
+        lastError = error;
+      }
+    }
+
+    return response.status(502).json({
+      error: {
+        code: lastError?.code ?? 'UPSTREAM_REQUEST_FAILED',
+        message: lastError?.message ?? 'The backend request failed.',
+      },
+    });
+  });
   return app;
 }
