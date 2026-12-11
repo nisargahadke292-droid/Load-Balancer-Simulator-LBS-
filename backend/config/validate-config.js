@@ -13,6 +13,8 @@ const envSchema = z.object({
   FRONTEND_PORT: z.coerce.number().int().min(1024).max(65_535).default(5173),
   GATEWAY_PORT: z.coerce.number().int().min(1024).max(65_535).default(4000),
   WORKER_PORTS: z.string().default('4101,4102,4103'),
+  APPLICATION_GATEWAY_PORT: z.coerce.number().int().min(1024).max(65_535).default(4200),
+  APPLICATION_WORKER_PORTS: z.string().default('4201,4202,4203'),
   DATABASE_TYPE: z.enum(['mysql', 'postgresql']).default('mysql'),
   MYSQL_DATABASE_URL: z.string().default(DATABASE_DEFAULTS.mysql),
   POSTGRESQL_DATABASE_URL: z.string().default(DATABASE_DEFAULTS.postgresql),
@@ -58,10 +60,29 @@ export function readConfig(overrides = {}) {
   assertLoopback(databaseUrl.hostname, `${databaseType === 'mysql' ? 'MYSQL_DATABASE_URL' : 'POSTGRESQL_DATABASE_URL'}`);
 
   const workerPorts = parsed.WORKER_PORTS.split(',').map((value) => Number(value.trim()));
+    const applicationWorkerPorts = parsed.APPLICATION_WORKER_PORTS
+    .split(',')
+    .map((value) => Number(value.trim()));
+
+  if (
+    applicationWorkerPorts.length !== 3 ||
+    applicationWorkerPorts.some(
+      (port) => !Number.isInteger(port) || port < 1024 || port > 65_535,
+    )
+  ) {
+    throw new Error('APPLICATION_WORKER_PORTS must contain exactly three valid local ports');
+  }
   if (workerPorts.length < 3 || workerPorts.length > 6 || workerPorts.some((port) => !Number.isInteger(port) || port < 1024 || port > 65_535)) {
     throw new Error('WORKER_PORTS must contain three to six comma-separated local ports');
   }
-  const applicationPorts = [parsed.API_PORT, parsed.FRONTEND_PORT, parsed.GATEWAY_PORT, ...workerPorts];
+    const applicationPorts = [
+    parsed.API_PORT,
+    parsed.FRONTEND_PORT,
+    parsed.GATEWAY_PORT,
+    parsed.APPLICATION_GATEWAY_PORT,
+    ...workerPorts,
+    ...applicationWorkerPorts,
+  ];
   if (new Set(applicationPorts).size !== applicationPorts.length) throw new Error('API, frontend, gateway, and worker ports must be unique.');
 
   return Object.freeze({
@@ -70,6 +91,8 @@ export function readConfig(overrides = {}) {
     frontendPort: parsed.FRONTEND_PORT,
     gatewayPort: parsed.GATEWAY_PORT,
     workerPorts,
+    applicationGatewayPort: parsed.APPLICATION_GATEWAY_PORT,
+    applicationWorkerPorts,
     databaseType,
     databaseUrl: selectedUrl,
     logLevel: parsed.LOG_LEVEL,

@@ -10,6 +10,7 @@ import { createComparisonService } from '../services/comparison-service/comparis
 import { createRunService } from '../services/run-service/run-service.js';
 import { createServerService } from '../services/server-service/server-service.js';
 import { startLocalGateway } from '../../simulator/gateway/local-gateway/start-gateway.js';
+import { startApplicationGateway } from '../../simulator/gateway/local-gateway/start-application-gateway.js';
 import { createWorkerManager } from '../../simulator/workers/worker-manager/worker-manager.js';
 import { createHealthChecker } from '../../simulator/gateway/health-checker/health-checker.js';
 
@@ -31,6 +32,20 @@ export async function startApi({ config = readConfig(), pool = getDatabasePool()
     onChange: (event) => { void runService?.recordRuntimeHealthChange({ ...event, source: 'health-probe' }).catch((error) => console.error(error)); },
   });
   const gateway = await startLocalGateway({ host: config.host, port: config.gatewayPort, serverConfigs: workerConfigs, healthChecker });
+  const applicationServerConfigs = config.applicationWorkerPorts.map((port, index) => ({
+  id: `app-server-${index + 1}`,
+  name: `Application Server ${index + 1}`,
+  host: config.host,
+  port,
+  capacity: 2,
+  weight: index + 1,
+}));
+
+const applicationGateway = await startApplicationGateway({
+  host: config.host,
+  gatewayPort: config.applicationGatewayPort,
+  serverConfigs: applicationServerConfigs,
+});
   const runtimeControl = {
     managesHealthEvents: true,
     status: () => {
@@ -84,9 +99,11 @@ export async function startApi({ config = readConfig(), pool = getDatabasePool()
     services,
     workerManager,
     gateway,
+    applicationGateway,
     async close() {
       io.close();
       await new Promise((resolve) => httpServer.close(resolve));
+      await applicationGateway.close();
       await gateway.close();
       await workerManager.stopAll();
     },
