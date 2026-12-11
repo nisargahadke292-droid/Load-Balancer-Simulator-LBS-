@@ -2,8 +2,10 @@ import 'bootstrap/dist/css/bootstrap.min.css';
 import './styles/tokens.css';
 import './styles/layout.css';
 import './styles/animation.css';
+import './pages/application-gateway/application-gateway.css';
 import { api } from './api/api-client/api-client.js';
 import { renderApplicationShell } from './app/application-shell/application-shell.js';
+import { renderApplicationGateway } from './pages/application-gateway/application-gateway.js';
 import { createRouter } from './app/router/router.js';
 import { renderAbout } from './pages/about/about.js';
 import { renderComparison } from './pages/comparison/comparison.js';
@@ -24,6 +26,7 @@ try {
     outlet,
     routes: {
       live: (element) => renderLiveSimulation(element, context),
+      gateway: (element) => renderApplicationGateway(element),
       compare: (element) => renderComparison(element, context),
       history: (element) => renderRunHistory(element, context),
       learn: (element) => renderHome(element, context),

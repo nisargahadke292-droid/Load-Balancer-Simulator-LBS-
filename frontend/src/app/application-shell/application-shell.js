@@ -2,6 +2,7 @@ import { icon } from '../../components/icon/icon.js';
 
 const navigation = [
   ['live', 'Live simulation', 'activity'],
+  ['gateway', 'Application Gateway V2', 'activity'],
   ['compare', 'Compare', 'compare'],
   ['history', 'Run history', 'history'],
   ['learn', 'Algorithm guide', 'guide'],
